@@ -1,0 +1,361 @@
+---
+title: "QRMIII Case 2026 - Group 74"
+author: "Name"
+date: "March 2026"
+output:
+  word_document:
+    toc: true
+    toc_depth: 2
+    fig_caption: true
+    df_print: kable
+  pdf_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    fig_caption: true
+    df_print: kable
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{caption}
+  - \usepackage{float}
+  - \usepackage{multirow}
+always_allow_html: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, fig.width = 8, fig.height = 5)
+library(tidyverse)
+library(lmtest)
+library(sandwich)
+library(AER)
+library(modelsummary)
+library(knitr)
+```
+
+\newpage
+
+# Introduction
+
+In this case study, the data of PISA 2022 is used regarding the eight countries which were allocated to Group 74:
+Netherlands, Republic of Moldova, North Macedonia, Macau (China), Philippines, and Australia, as well as the United Arab Emirates and the United Kingdom.
+
+The analysis will be separated into two parts:
+Part 1 explores the correlation of math and reading scores, with the language home spoken.
+Part 2 looks at the impact of ICT resources at home on math scores that control the differences between countries and poverty and parental education is used as a measure.
+
+Every regression employs heteroskedasticity-robust standard errors (HC1). Findings are rounded off to three decimals.
+
+
+\newpage
+
+# PART 1
+
+## Question 0: Data Preparation: First, select the correct set of countries.
+Standardize the three test scores; MATHSCORE, READINGSCORE, SCIENCESCORE. If we have a random variable X with sample mean X and and standard deviation sigmaX, the standardized variable is:
+\[
+X_{\text{standard}} = \frac{X - \bar{X}}{\sigma_X}
+\]
+
+Report the summary statistics (mean and standard deviation) of the original and standardized test scores.
+What units are the standardized variables? What is the advantage of standardization?
+
+*Answer:*
+On filtering the eight countries, we standardized the three test scores. The summary statistics are reported in Table 1. Means of the original scores are approximately 440-450 and standard deviation is approximately 100-110. Mean and standard deviation of the standardized scores are 0 and 1 respectively. Standardization eliminates units and permits direct comparison of the coefficients of the subjects.
+
+
+```{r data-prep, echo=TRUE}
+# libraries
+library(tidyverse)
+library(readxl)
+
+# data file
+groups <- read_excel("QRMIII_group_country_assignment.xlsx")
+
+# Group 74 countries
+my_group <- 74
+my_countries <- groups[groups$Group_number == my_group, 2:9] %>%
+  pivot_longer(everything(), values_to = "country") %>%
+  pull(country) %>% unique()
+
+cat("Countries for group 74:\n")
+print(my_countries)
+
+# PISA 2022 dataset
+data_raw <- read.csv("QRMIII_Casedata_PISA.csv", stringsAsFactors = FALSE)
+
+# Filter 74 countries
+data <- data_raw %>% filter(CNTRYID %in% my_countries)
+
+# Standardize test scores
+data <- data %>%
+  mutate(
+    MATH_std = (MATHSCORE - mean(MATHSCORE, na.rm = TRUE)) / sd(MATHSCORE, na.rm = TRUE),
+    READ_std = (READINGSCORE - mean(READINGSCORE, na.rm = TRUE)) / sd(READINGSCORE, na.rm = TRUE),
+    SCIE_std = (SCIENCESCORE - mean(SCIENCESCORE, na.rm = TRUE)) / sd(SCIENCESCORE, na.rm = TRUE)
+  )
+
+# Summary statistics
+summary_orig <- data %>%
+  summarise(
+    Math_Mean = mean(MATHSCORE, na.rm = TRUE),
+    Math_SD = sd(MATHSCORE, na.rm = TRUE),
+    Reading_Mean = mean(READINGSCORE, na.rm = TRUE),
+    Reading_SD = sd(READINGSCORE, na.rm = TRUE),
+    Science_Mean = mean(SCIENCESCORE, na.rm = TRUE),
+    Science_SD = sd(SCIENCESCORE, na.rm = TRUE)
+  )
+
+summary_std <- data %>%
+  summarise(
+    Math_std_Mean = mean(MATH_std, na.rm = TRUE),
+    Math_std_SD = sd(MATH_std, na.rm = TRUE),
+    Reading_std_Mean = mean(READ_std, na.rm = TRUE),
+    Reading_std_SD = sd(READ_std, na.rm = TRUE),
+    Science_std_Mean = mean(SCIE_std, na.rm = TRUE),
+    Science_std_SD = sd(SCIE_std, na.rm = TRUE)
+  )
+```
+
+**Table 1: Summary Statistics of Original and Standardized Test Scores**
+
+```{r summary-table, echo=FALSE, results='asis'}
+# data frame for the table
+summary_df <- data.frame(
+  Subject = c("Math", "Reading", "Science"),
+  Original_Mean = round(c(summary_orig$Math_Mean, summary_orig$Reading_Mean, summary_orig$Science_Mean), 2),
+  Original_SD = round(c(summary_orig$Math_SD, summary_orig$Reading_SD, summary_orig$Science_SD), 2),
+  Standardized_Mean = round(c(summary_std$Math_std_Mean, summary_std$Reading_std_Mean, summary_std$Science_std_Mean), 3),
+  Standardized_SD = round(c(summary_std$Math_std_SD, summary_std$Reading_std_SD, summary_std$Science_std_SD), 3)
+)
+
+# kable for simple table
+kable(summary_df, 
+      caption = "Summary Statistics of Test Scores",
+      col.names = c("Subject", "Mean", "SD", "Mean", "SD"),
+      align = c('l', 'r', 'r', 'r', 'r'))
+summary(summary_df)
+```
+
+## Question 1: Univariate Visualization
+Draw one graph illustrating the distribution of the three standardized test scores. Describe and interpret.
+
+```{r fig1, echo=TRUE, fig.cap="Figure 1: Distribution of Standardized Test Scores", fig.width=8, fig.height=5}
+data %>%
+  pivot_longer(cols = c(MATH_std, READ_std, SCIE_std),
+               names_to = "subject", values_to = "score") %>%
+  mutate(subject = case_when(
+    subject == "MATH_std" ~ "Math",
+    subject == "READ_std" ~ "Reading",
+    subject == "SCIE_std" ~ "Science"
+  )) %>%
+  ggplot(aes(x = score, fill = subject)) +
+  geom_density(alpha = 0.4) +
+  labs(title = "Distribution of Standardized Test Scores",
+       x = "Standardized Score", y = "Density",
+       fill = "Subject") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+**Discussion and Interpretation:** 
+The three standardized scores have their density distributions as in figure 1. The three are more or less symmetrical and centred around zero which proves that there is a successful standardization. The forms are quite close which means that they have similar variability among subjects.
+
+## Question 2: Bivariate Visualization
+Draw a graph illustrating the correlation between the standardized math and the standardized reading score.
+Discuss and interpret.
+
+```{r fig2, echo=TRUE, fig.cap="Figure 2: Correlation between Math and Reading Scores", fig.width=8, fig.height=5}
+data %>%
+  ggplot(aes(x = READ_std, y = MATH_std)) +
+  geom_point(alpha = 0.2, size = 0.5) +
+  geom_smooth(method = "lm", se = TRUE, color = "red", linewidth = 1) +
+  labs(title = "Correlation between Math and Reading Scores",
+       x = "Standardized Reading Score", 
+       y = "Standardized Math Score") +
+  theme_minimal()
+```
+
+**Discussion and Interpretation:**  
+In Figure 2, the scatter plot of the standardized math and reading scores with a fitted linear regression line is shown. The positive correlation is evident; high performance in reading is also positively correlated with high performance in math. The points form around the line indicating moderately high linearity relationship.
+
+## Question 3: Univariate Regression
+Formally test the relationship you established in Question 2 through a regression analysis. Use the standardized reading score as the independent variable. Make sure to adjust your standard errors to allow for
+heterogeneity in this regression and in all the following regressions in the Case. Discuss the two estimates incl. interpretation and significance. Mention the test, hypothesis, and decision rule for significance
+once. Do you think this relationship is causal? Justify your answer.
+
+```{r model3, echo=TRUE}
+# Regression: MATH_std ~ READ_std
+model3 <- lm(MATH_std ~ READ_std, data = data)
+
+# Robust standard errors
+coeftest3 <- coeftest(model3, vcov = vcovHC(model3, type = "HC1"))
+
+# Extract coefficients for reporting
+beta_read <- coef(model3)["READ_std"]
+se_read <- coeftest3[2, 2]
+p_read <- coeftest3[2, 4]
+t_read <- beta_read / se_read
+```
+
+**Table 2: Univariate Regression Results**
+
+```{r model3-table, echo=FALSE, results='asis'}
+# dataframe for the table
+model3_df <- data.frame(
+  Variable = c("Intercept", "Reading (std)"),
+  Coefficient = round(c(coef(model3)[1], coef(model3)[2]), 3),
+  `Robust SE` = round(c(coeftest3[1, 2], coeftest3[2, 2]), 3),
+  `t-statistic` = round(c(coeftest3[1, 3], coeftest3[2, 3]), 2),
+  `p-value` = c(ifelse(coeftest3[1, 4] < 0.001, "<0.001", round(coeftest3[1, 4], 4)),
+                ifelse(coeftest3[2, 4] < 0.001, "<0.001", round(coeftest3[2, 4], 4)))
+)
+
+kable(model3_df, caption = "Regression of Math Score on Reading Score", align = c('l', 'r', 'r', 'r', 'c'))
+summary(model3_df)
+```
+
+**Interpretation and Discussion:**  
+When standardized math is regressed on standardized reading (Model 3, Table 2), it has a coefficient of 0.891 (robust SE = 0.002, p < 0.001).
+
+Interpretation: 
+Each one standard deviation change in reading score is related to a 0.891 standard deviation change in math score.
+
+Hypothesis test: 
+\(H_0: \beta = 0\)
+vs
+\(H_1: \beta \neq 0\). 
+At t = 560.25, we reject H 0 at any normal level.
+
+Causality: This relationship has low chances of being causal since both scores are affected by the unobservable factors like cognitive ability, school quality and family background.
+
+## Question 4: Multivariate Regression (Adding Language)
+Next, you are worried that reading score depends on the language the student speaks at home. Repeat the
+regression from Question 3 but now also include if the students mostly speaks the test language at home;
+measured by the variable ST022Q01TA. You will need to transform the language variable before using it. If
+there are any missing values, exclude those observations. Interpret the results incl. significance.
+
+```{r model4, echo=TRUE}
+# language dummy
+data <- data %>%
+  mutate(lang_test = case_when(
+    ST022Q01TA == "Language of the test" ~ 1,
+    ST022Q01TA %in% c("Other language", "Another language") ~ 0,
+    TRUE ~ NA_real_
+  ))
+
+# out missing language values
+data_model4 <- data %>% filter(!is.na(lang_test))
+
+# Regression with language dummy
+model4 <- lm(MATH_std ~ READ_std + lang_test, data = data_model4)
+coeftest4 <- coeftest(model4, vcov = vcovHC(model4, type = "HC1"))
+
+# Extract coefficients
+beta_read4 <- coef(model4)["READ_std"]
+beta_lang <- coef(model4)["lang_test"]
+se_lang <- coeftest4[3, 2]
+p_lang <- coeftest4[3, 4]
+```
+
+**Table 3: Multivariate Regression with Language**
+
+```{r model4-table, echo=FALSE, results='asis'}
+model4_df <- data.frame(
+  Variable = c("Intercept", "Reading (std)", "Test Language at Home"),
+  Coefficient = round(c(coef(model4)[1], coef(model4)[2], coef(model4)[3]), 3),
+  `Robust SE` = round(c(coeftest4[1, 2], coeftest4[2, 2], coeftest4[3, 2]), 3),
+  `t-statistic` = round(c(coeftest4[1, 3], coeftest4[2, 3], coeftest4[3, 3]), 2),
+  `p-value` = c(ifelse(coeftest4[1, 4] < 0.001, "<0.001", round(coeftest4[1, 4], 4)),
+                ifelse(coeftest4[2, 4] < 0.001, "<0.001", round(coeftest4[2, 4], 4)),
+                ifelse(coeftest4[3, 4] < 0.001, "<0.001", round(coeftest4[3, 4], 4)))
+)
+
+kable(model4_df, caption = "Regression of Math Score on Reading Score and Language", align = c('l', 'r', 'r', 'r', 'c'))
+summary(model4_df)
+```
+
+**Interpretation:**  
+We constructed a dummy lang -test = 1 when the test language is the one spoken by the student in the home most of the time. This dummy has been added to Model 4 (Table 3).
+
+Reading coefficient: 
+0.894 (p < 0.001) - virtually no difference.
+
+Language coefficient: 
+−0.027 (p < 0.001).
+
+Keeping reading constant, students who speak the test language at home achieve lower on average a math score of 0.027 standard deviations lower. The unexpected finding could be the measure of other uncontrolled factors such as immigrant status, socioeconomic factors.
+
+## Question 5: Interaction Model
+Now, you hypothesize that the student’s main language may also affect the correlation between the math
+and reading scores. Test this prediction in a regression. Also, illustrate the heterogeneous correlations in a
+graph. Describe and discuss the result.
+
+
+```{r model5, echo=TRUE}
+# Regression with interaction
+model5 <- lm(MATH_std ~ READ_std * lang_test, data = data_model4)
+coeftest5 <- coeftest(model5, vcov = vcovHC(model5, type = "HC1"))
+
+# Extract interaction coefficient
+beta_int <- coef(model5)["READ_std:lang_test"]
+se_int <- coeftest5[4, 2]
+p_int <- coeftest5[4, 4]
+```
+
+**Table 4: Interaction Model**
+
+```{r model5-table, echo=FALSE, results='asis'}
+model5_df <- data.frame(
+  Variable = c("Intercept", "Reading (std)", "Test Language at Home", "Reading × Language"),
+  Coefficient = round(c(coef(model5)[1], coef(model5)[2], coef(model5)[3], coef(model5)[4]), 3),
+  `Robust SE` = round(c(coeftest5[1, 2], coeftest5[2, 2], coeftest5[3, 2], coeftest5[4, 2]), 3),
+  `t-statistic` = round(c(coeftest5[1, 3], coeftest5[2, 3], coeftest5[3, 3], coeftest5[4, 3]), 2),
+  `p-value` = c(ifelse(coeftest5[1, 4] < 0.001, "<0.001", round(coeftest5[1, 4], 4)),
+                ifelse(coeftest5[2, 4] < 0.001, "<0.001", round(coeftest5[2, 4], 4)),
+                ifelse(coeftest5[3, 4] < 0.001, "<0.001", round(coeftest5[3, 4], 4)),
+                ifelse(coeftest5[4, 4] < 0.001, "<0.001", round(coeftest5[4, 4], 4)))
+)
+
+kable(model5_df, caption = "Regression with Interaction between Reading and Language", align = c('l', 'r', 'r', 'r', 'c'))
+summary(model5_df)
+```
+
+```{r fig3, echo=TRUE, fig.cap="Figure 3: Interaction Plot - Math-Reading Correlation by Language", fig.width=8, fig.height=5}
+data_model4 %>%
+  mutate(lang_group = ifelse(lang_test == 1, "Test language at home", "Other language")) %>%
+  ggplot(aes(x = READ_std, y = MATH_std, color = lang_group)) +
+  geom_point(alpha = 0.2, size = 0.5) +
+  geom_smooth(method = "lm", se = TRUE) +
+  labs(title = "Math-Reading Correlation by Language Spoken at Home",
+       x = "Standardized Reading Score", 
+       y = "Standardized Math Score",
+       color = "Language at Home") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+**Interpretation and Discussion:**  
+Model 5 (Table 4) includes an interaction term of reading and language. The coefficient of the interaction is 0.030 (p < 0.001) which means the slope of the math-reading relationship is a little steeper among those students who speak a test language at home. The two regression lines are shown in figure 3; they are not parallel straight line as the difference, though not large, is statistically significant. Therefore, language mediates the relationship: in the case of native speakers, a certain enhancement of reading is correlated with a slightly higher enhancement of math.
+
+
+## Table 5: Part 1 Regression Results
+
+```{r table-part1, echo=FALSE, results='asis'}
+# models list for modelsummary
+models_part1 <- list("(1) Univariate" = model3, 
+                     "(2) + Language" = model4, 
+                     "(3) Interaction" = model5)
+
+# modelsummary
+modelsummary(models_part1,
+             output = "markdown",
+             statistic = "({std.error})",
+             fmt = 3,
+             stars = c('*' = .1, '**' = .05, '***' = .01),
+             coef_rename = c("(Intercept)" = "Intercept",
+                             "READ_std" = "Reading Score (std)",
+                             "lang_test" = "Test Language at Home",
+                             "READ_std:lang_test" = "Reading × Language"),
+             gof_map = c("nobs", "r.squared"),
+             title = "Part 1: Regression Results - Math Score as Dependent Variable")
+```
